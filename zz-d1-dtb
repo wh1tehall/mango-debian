@@ -1,0 +1,23 @@
+#!/bin/sh
+# Kernel postinst hook: install the board DTB of the newest kernel on the
+# ESP, where U-Boot loads it from and hands it to the kernel via EFI.
+# flash-kernel cannot do this: it skips EFI systems.
+set -e
+
+version="$1"
+[ -r /etc/default/d1-dtb ] && . /etc/default/d1-dtb
+[ -n "$BOARD_DTB" ] || exit 0
+
+# Only the kernel GRUB boots by default (the newest) gets its DTB installed
+newest=$(ls /boot | sed -n 's/^vmlinuz-//p' | sort -V | tail -n 1)
+[ "$version" = "$newest" ] || exit 0
+
+for dir in /usr/lib/linux-image-"$version" /lib/firmware/"$version"/device-tree; do
+    if [ -f "$dir/$BOARD_DTB" ]; then
+        mountpoint -q /boot/efi || mount /boot/efi
+        install -D -m 0644 "$dir/$BOARD_DTB" "/boot/efi/dtb/$BOARD_DTB"
+        echo "zz-d1-dtb: installed $dir/$BOARD_DTB on the ESP"
+        exit 0
+    fi
+done
+echo "zz-d1-dtb: no $BOARD_DTB for kernel $version" >&2
