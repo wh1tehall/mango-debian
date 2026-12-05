@@ -93,7 +93,7 @@ build {
   }
 
   provisioner "file" {
-    source      = var.kernel_deb
+    source      = local.kernel_deb
     destination = "/tmp/linux-image.deb"
   }
 
