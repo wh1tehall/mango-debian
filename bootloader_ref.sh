@@ -1,0 +1,1 @@
+export BOOTLOADER_URL="https://github.com/wh1tehall/u-boot/releases/download/fallback/u-boot-sunxi-with-spl-d1-nezha-clint.bin"

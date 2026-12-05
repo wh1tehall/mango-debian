@@ -16,9 +16,9 @@ variable "base_image" {
   default = "build/debian-13-d1-base.img"
 }
 
-variable "kernel_deb" {
+variable "kernel_url" {
   type    = string
-  default = "linux-image-7.3.0_7.3.0-15_riscv64.deb"
+  default = "https://github.com/wh1tehall/linux/releases/download/v7.3/linux-image-7.3.0_7.3.0-15_riscv64.deb"
 }
 
 # Board DTB shipped by the kernel package, installed where U-Boot loads it
@@ -31,6 +31,7 @@ variable "board_dtb" {
 locals {
   output_directory = "output-debian-d1"
   vm_name          = "debian-13-d1.img"
+  kernel_deb       = regex("[^/]+$", var.kernel_url)
 }
 
 source "qemu" "debian" {
@@ -84,13 +85,20 @@ source "qemu" "debian" {
 build {
   sources = ["source.qemu.debian"]
 
+  provisioner "shell-local" {
+    environment_vars = ["KERNEL_URL=${var.kernel_url}"]
+    inline = [
+      "wget $KERNEL_URL"
+    ]
+  }
+
   provisioner "file" {
     source      = var.kernel_deb
     destination = "/tmp/linux-image.deb"
   }
 
   provisioner "file" {
-    source      = "files/zz-d1-dtb"
+    source      = "scripts/zz-d1-dtb"
     destination = "/tmp/zz-d1-dtb"
   }
 

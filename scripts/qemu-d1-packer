@@ -1,0 +1,25 @@
+#!/bin/bash
+# qemu-system-riscv64 wrapper for Packer's qemu builder on the allwinner-d1
+# machine. The D1 has no PCI/virtio and boots from its emulated boot ROM, so
+# drop what Packer always adds but the machine cannot take:
+#   -device virtio-net...   the netdev is attached to the on-chip EMAC
+#                           instead (-net nic,netdev=user.0 in qemuargs)
+#   -boot ...               no boot order: the boot ROM loads the SD card SPL
+#
+# QEMU_D1  the real qemu-system-riscv64 (default: bin/ next to this wrapper)
+set -euo pipefail
+
+QEMU_D1=${QEMU_D1:-$(dirname "$(realpath "$0")")/bin/qemu-system-riscv64}
+
+args=()
+while [ $# -gt 0 ]; do
+    case $1 in
+    -device)
+        if [[ ${2-} == virtio-net* ]]; then shift 2; continue; fi ;;
+    -boot)
+        shift 2; continue ;;
+    esac
+    args+=("$1")
+    shift
+done
+exec "$QEMU_D1" "${args[@]}"
