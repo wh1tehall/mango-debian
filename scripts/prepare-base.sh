@@ -89,7 +89,6 @@ users:
 EOF
 rm -f "$TMP/cidata.img"
 mkfs.fat -C -n CIDATA "$TMP/cidata.img" 4096 >/dev/null
-mcopy -i "$TMP/cidata.img" "$TMP/meta-data" "$TMP/user-data" files/user-data.sample ::
 
 # --- New SD card image
 LOADER1=256 LOADER1_SIZE=42752
