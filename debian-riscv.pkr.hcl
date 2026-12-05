@@ -95,6 +95,7 @@ build {
   provisioner "file" {
     source      = local.kernel_deb
     destination = "/tmp/linux-image.deb"
+    generated   = true
   }
 
   provisioner "file" {
