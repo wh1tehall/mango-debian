@@ -1,0 +1,106 @@
+name: Build D1 image
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  QEMU_URL: https://github.com/wh1tehall/qemu/releases/download/allwinner-d1-20261204-5c658be/qemu-allwinner-d1-5c658be-linux-x86_64.tar.gz
+  QEMU_DIR: /opt/qemu
+  PACKER_VERSION: 1.11.2
+  BASE_IMAGE: build/debian-13-d1-base.img
+  IMAGE: output-debian-d1/debian-13-d1.img
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    # Everything runs emulated (TCG, one C906): the Packer build and the
+    # verification boot can each take an hour or more
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install host tools
+        run: |
+          sudo apt-get update
+          # fdisk: sfdisk; dosfstools + mtools: CIDATA seed and ESP reads;
+          # the rest are the shared libraries the QEMU build links against
+          sudo apt-get install -y --no-install-recommends \
+            fdisk dosfstools mtools python3 wget curl zstd \
+            libfdt1 libslirp0 libpixman-1-0 libglib2.0-0t64 libzstd1
+
+      - name: Install Allwinner D1 QEMU
+        run: |
+          sudo mkdir -p "$QEMU_DIR"
+          curl -sSfL "$QEMU_URL" | sudo tar -xz -C "$QEMU_DIR" --strip-components=1
+          # Packer's qemu_binary: drops the virtio-net/-boot args the D1 lacks
+          sudo install -m 0755 scripts/qemu-d1-packer "$QEMU_DIR/qemu-d1-packer"
+          echo "$QEMU_DIR/bin" >> "$GITHUB_PATH"
+          "$QEMU_DIR/bin/qemu-system-riscv64" --version
+          "$QEMU_DIR/bin/qemu-system-riscv64" -M help | grep -w allwinner-d1
+
+      - name: Fetch boot loader
+        run: |
+          . ./bootloader_ref.sh
+          : "${BOOTLOADER_URL:?bootloader_ref.sh must set BOOTLOADER_URL}"
+          mkdir -p build/dl
+          echo "Boot loader: $BOOTLOADER_URL"
+          curl -sSfL -o build/dl/bootloader.bin "$BOOTLOADER_URL"
+          sha256sum build/dl/bootloader.bin
+
+      - name: Prepare base image
+        run: ./scripts/prepare-base.sh -b build/dl/bootloader.bin "$BASE_IMAGE"
+
+      - uses: hashicorp/setup-packer@v3
+        with:
+          version: ${{ env.PACKER_VERSION }}
+
+      - name: Packer init and validate
+        env:
+          PACKER_GITHUB_API_TOKEN: ${{ github.token }}
+        run: |
+          packer init debian-riscv.pkr.hcl
+          packer validate -var "base_image=$BASE_IMAGE" debian-riscv.pkr.hcl
+
+      - name: Packer build
+        env:
+          PACKER_LOG: "1"
+          PACKER_LOG_PATH: build/packer.log
+        run: packer build -color=false -var "base_image=$BASE_IMAGE" debian-riscv.pkr.hcl
+
+      - name: Verify image boots
+        env:
+          QEMU: ${{ env.QEMU_DIR }}/bin/qemu-system-riscv64
+        # verify_d1.sh cd's into scripts/, so give it an absolute path
+        run: ./scripts/verify_d1.sh "$GITHUB_WORKSPACE/$IMAGE"
+
+      - name: Compress image
+        run: |
+          zstd -T0 -10 --rm -o "$IMAGE.zst" "$IMAGE"
+          (cd "$(dirname "$IMAGE")" && sha256sum "$(basename "$IMAGE").zst" > "$(basename "$IMAGE").zst.sha256")
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: debian-13-d1-image
+          path: |
+            ${{ env.IMAGE }}.zst
+            ${{ env.IMAGE }}.zst.sha256
+          compression-level: 0
+          retention-days: 14
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs
+          path: |
+            build/packer.log
+            build/packer-serial.log
+            scripts/build/verify/serial.log
+          if-no-files-found: ignore
