@@ -54,7 +54,7 @@ jobs:
           PACKER_GITHUB_API_TOKEN: ${{ github.token }}
         run: |
           packer init debian-riscv.pkr.hcl
-          packer validate -var "base_image=$BASE_IMAGE" debian-riscv.pkr.hcl
+          packer validate -var "base_image=$BASE_IMAGE" -var "base_image_checksum=none" debian-riscv.pkr.hcl
 
       - name: Packer build
         env:
