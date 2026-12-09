@@ -1,0 +1,84 @@
+# Build and verify the Debian 13 Allwinner D1 image, as the CI workflow does.
+#
+#   make build   base image (prepare-base.sh), then packer init + build
+#   make test    boot the built image on the QEMU allwinner-d1 machine
+#   make clean   remove everything build and test produced
+#
+# Override any variable on the command line, e.g.
+#   make build BOOTLOADER=u-boot-sunxi-with-spl-d1-nezha-clint.bin
+#   make test QEMU=/opt/qemu/bin/qemu-system-riscv64
+
+SHELL := /bin/bash
+
+PACKER_TEMPLATE := debian-riscv.pkr.hcl
+BUILD_DIR       := build
+BASE_IMAGE      := $(BUILD_DIR)/debian-13-d1-base.img
+OUTPUT_DIR      := output-debian-d1
+IMAGE           := $(OUTPUT_DIR)/debian-13-d1.img
+
+# Boot loader written at sector 256; downloaded from bootloader_ref.sh unless
+# given explicitly
+BOOTLOADER      ?= $(BUILD_DIR)/dl/bootloader.bin
+
+# Packer's qemu_binary (wrapper) and the plain QEMU verify_d1.sh boots with
+QEMU_DIR        ?= /opt/qemu
+CUSTOM_QEMU     ?= $(QEMU_DIR)/qemu-d1-packer
+QEMU            ?= $(QEMU_DIR)/bin/qemu-system-riscv64
+
+PACKER_VARS := -var "base_image=$(BASE_IMAGE)" -var "custom_qemu=$(CUSTOM_QEMU)"
+
+.PHONY: all build test check-env clean
+
+all: build test
+
+build: $(IMAGE)
+
+$(BUILD_DIR)/dl/bootloader.bin: bootloader_ref.sh
+	. ./bootloader_ref.sh && \
+	  : "$${BOOTLOADER_URL:?bootloader_ref.sh must set BOOTLOADER_URL}" && \
+	  mkdir -p $(@D) && \
+	  curl -sSfL -o $@ "$$BOOTLOADER_URL"
+
+$(BASE_IMAGE): $(BOOTLOADER) scripts/prepare-base.sh
+	./scripts/prepare-base.sh -b $(BOOTLOADER) $@
+
+# Packer refuses to reuse an existing output directory, and its wget of the
+# kernel package would otherwise leave a .deb.1 next to the old one
+$(IMAGE): $(BASE_IMAGE) $(PACKER_TEMPLATE) scripts/zz-d1-dtb
+	install -m 0755 scripts/qemu-d1-packer $(QEMU_DIR)/qemu-d1-packer
+	packer init $(PACKER_TEMPLATE)
+	packer validate $(PACKER_VARS) $(PACKER_TEMPLATE)
+	rm -rf $(OUTPUT_DIR) linux-image-*.deb*
+	PACKER_LOG=1 packer build -color=false $(PACKER_VARS) $(PACKER_TEMPLATE)
+
+# verify_d1.sh needs the QEMU allwinner-d1 machine, its host tools, the built
+# image and the expected kernel release (from the kernel .deb Packer fetched,
+# or EXPECT_KERNEL)
+check-env:
+	@ok=1; \
+	if [ ! -x "$(QEMU)" ]; then \
+	  echo "QEMU not executable: $(QEMU) (set QEMU=...)" >&2; ok=0; \
+	elif ! "$(QEMU)" -M help | grep -qw allwinner-d1; then \
+	  echo "$(QEMU) has no allwinner-d1 machine" >&2; ok=0; \
+	fi; \
+	for tool in qemu-img sfdisk mtype python3; do \
+	  command -v $$tool >/dev/null || { echo "missing host tool: $$tool" >&2; ok=0; }; \
+	done; \
+	[ -f "$(IMAGE)" ] || { echo "no image at $(IMAGE); run 'make build' first" >&2; ok=0; }; \
+	if [ -z "$$EXPECT_KERNEL" ] && ! ls linux-image-*_*.deb >/dev/null 2>&1; then \
+	  echo "no linux-image-*.deb here; set EXPECT_KERNEL" >&2; ok=0; \
+	fi; \
+	[ $$ok = 1 ] || { echo "environment not ready for 'make test'" >&2; exit 1; }
+
+# verify_d1.sh cd's into scripts/, so give it an absolute image path
+test: check-env
+	QEMU="$(QEMU)" ./scripts/verify_d1.sh "$(abspath $(IMAGE))" | tee sanity_check.log
+
+# Also prepare-base.sh's download/scratch dirs and verify_d1.sh's boot files
+# under scripts/
+clean:
+	rm -rf $(BUILD_DIR) $(OUTPUT_DIR) packer_cache
+	rm -f packer-serial.log linux-image-*.deb*
+	rm -rf scripts/build
+	rm -f scripts/serial.log scripts/overlay.qcow2
+	rm -f sanity_check.log

@@ -13,7 +13,7 @@ packer {
 # (boot loaders + cloud-init seed).
 variable "base_image" {
   type    = string
-  default = "build/debian-13-d1-base.img"
+  default = "base.img"
 }
 
 variable "kernel_url" {
@@ -26,6 +26,11 @@ variable "kernel_url" {
 variable "board_dtb" {
   type    = string
   default = "allwinner/sun20i-d1-nezha.dtb"
+}
+
+variable "custom_qemu" {
+  type = string
+  default = "/opt/qemu/qemu-d1-packer"
 }
 
 locals {
@@ -44,7 +49,7 @@ source "qemu" "debian" {
   skip_resize_disk = true
 
   # -- RISCV specific modifictions -- #
-  qemu_binary  = "/opt/qemu/qemu-d1-packer"
+  qemu_binary  = var.custom_qemu
   machine_type = "allwinner-d1"
   accelerator  = "tcg"
   headless     = true
@@ -57,7 +62,7 @@ source "qemu" "debian" {
     ["-drive", "if=sd,format=raw,file=${local.output_directory}/${local.vm_name}"],
     ["-netdev", "user,id=user.0,hostfwd=tcp::{{ .SSHHostPort }}-:22"],
     ["-net", "nic,netdev=user.0"],
-    ["-serial", "file:build/packer-serial.log"],
+    ["-serial", "file:packer-serial.log"],
     # The D1 cannot power itself off (no SBI shutdown device), but it can
     # reset through its watchdog; make that reset end QEMU instead
     ["-no-reboot"],

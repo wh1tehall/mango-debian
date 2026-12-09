@@ -7,21 +7,37 @@
 # overlay.
 #
 # usage: verify_d1.sh [IMAGE]
-#   EXPECT_KERNEL  kernel release that must boot (default 7.3.0)
+#   EXPECT_KERNEL  kernel release that must boot (default: taken from the
+#                  linux-image-<release>_*.deb in the current directory)
 #   EXPECT_MODEL   DT model the kernel must report (default Allwinner D1 Nezha)
 #   TIMEOUT        seconds to wait for the login prompt (default 3600)
 #   MEMORY         guest RAM in MiB (default 1024, as on the Nezha)
 set -uo pipefail
 
+# Default the expected kernel release from the kernel package in the directory
+# the script is run from (package name is linux-image-<release>)
+if [ -z "${EXPECT_KERNEL:-}" ]; then
+    debs=()
+    for deb in linux-image-*_*.deb; do
+        [ -f "$deb" ] && [[ "$deb" != linux-image-*-dbg_* ]] && debs+=("$deb")
+    done
+    case ${#debs[@]} in
+        0) echo "no linux-image-*.deb in $PWD; set EXPECT_KERNEL" >&2; exit 2 ;;
+        1) ;;
+        *) echo "several kernel packages in $PWD (${debs[*]}); set EXPECT_KERNEL" >&2; exit 2 ;;
+    esac
+    EXPECT_KERNEL=${debs[0]%%_*}
+    EXPECT_KERNEL=${EXPECT_KERNEL#linux-image-}
+fi
+
 cd "$(dirname "$0")"
 IMAGE=${1:-output-debian-d1/debian-13-d1.img}
-EXPECT_KERNEL=${EXPECT_KERNEL:-7.3.0}
 EXPECT_MODEL=${EXPECT_MODEL:-Allwinner D1 Nezha}
 TIMEOUT=${TIMEOUT:-3600}
 MEMORY=${MEMORY:-1024}
 QEMU=${QEMU:-/work/devicetree_extraction/qemu/build/qemu-system-riscv64}
 
-WORK=build/verify
+WORK=$(pwd)
 LOG=$WORK/serial.log
 OVERLAY=$WORK/overlay.qcow2
 SSH_PORT=${SSH_PORT:-$(python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')}

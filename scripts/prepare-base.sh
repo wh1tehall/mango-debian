@@ -21,13 +21,46 @@
 # its own DTB from the ESP (installed by the Packer build).
 #
 # usage: prepare-base.sh -b BOOTLOADER.bin [OUTPUT.img]
+#        prepare-base.sh -h|--help
 set -euo pipefail
 
 usage() { echo "usage: $0 -b BOOTLOADER.bin [OUTPUT.img]" >&2; exit 2; }
+
+# Prints help and exits before anything is downloaded, created or written
+help() {
+    cat <<EOF
+usage: $0 -b BOOTLOADER.bin [OUTPUT.img]
+       $0 -h|--help
+
+Build the Packer base image: Debian 13 (trixie) on an Allwinner D1 SD card
+layout, with a cloud-init NoCloud seed for the Packer build.
+
+options:
+  -b BOOTLOADER.bin  U-Boot SPL + FIT (eGON header), e.g.
+                     u-boot-sunxi-with-spl.bin; its DTB needs the D1 CLINT
+                     node. Written verbatim at sector 256 (loader1).
+  -h, --help         show this help and exit
+
+arguments:
+  OUTPUT.img         image to write (default: build/debian-13-d1-base.img,
+                     next to this script); OUTPUT.img.sha256 is written too
+
+The script downloads the Debian generic riscv64 cloud image (verified against
+its SHA512SUMS) into build/dl next to this script and uses build/tmp for
+scratch files. Needs curl, sfdisk, mkfs.fat, mcopy (mtools), python3 and sha256sum;
+no root.
+EOF
+    exit 0
+}
+for arg; do
+    case $arg in -h|--help) help ;; esac
+done
+
 BOOTLOADER=
-while getopts b: opt; do
+while getopts b:h opt; do
     case $opt in
     b) BOOTLOADER=$(realpath -e -- "$OPTARG") ;;
+    h) help ;;
     *) usage ;;
     esac
 done
@@ -74,6 +107,12 @@ EOF
 cp "$BOOTLOADER" "$TMP/loader1.bin"
 
 # --- cloud-init seed (CIDATA)
+# A NoCloud seed: a FAT volume labelled CIDATA holding meta-data and
+# user-data in its root. The user-data creates the packer user (password
+# login, passwordless sudo) that Packer connects as over SSH. Without both
+# files on the volume cloud-init rejects the seed ("not a valid seed"),
+# falls back to DataSourceNone, the user is never created and the Packer
+# build hangs waiting for SSH.
 cat > "$TMP/meta-data" <<EOF
 instance-id: packer-d1
 EOF
@@ -89,6 +128,7 @@ users:
 EOF
 rm -f "$TMP/cidata.img"
 mkfs.fat -C -n CIDATA "$TMP/cidata.img" 4096 >/dev/null
+mcopy -i "$TMP/cidata.img" "$TMP/meta-data" "$TMP/user-data" ::
 
 # --- New SD card image
 LOADER1=256 LOADER1_SIZE=42752
