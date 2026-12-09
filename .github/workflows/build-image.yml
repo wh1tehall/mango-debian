@@ -2,7 +2,7 @@ name: Build D1 image
 
 on:
   push:
-    branches: [main]
+    branches: [main, devel]
   pull_request:
   workflow_dispatch:
 
@@ -45,15 +45,6 @@ jobs:
           "$QEMU_DIR/bin/qemu-system-riscv64" --version
           "$QEMU_DIR/bin/qemu-system-riscv64" -M help | grep -w allwinner-d1
 
-      - name: Fetch boot loader
-        run: |
-          . ./bootloader_ref.sh
-          : "${BOOTLOADER_URL:?bootloader_ref.sh must set BOOTLOADER_URL}"
-          mkdir -p build/dl
-          echo "Boot loader: $BOOTLOADER_URL"
-          curl -sSfL -o build/dl/bootloader.bin "$BOOTLOADER_URL"
-          sha256sum build/dl/bootloader.bin
-
       - name: Prepare base image
         run: ./scripts/prepare-base.sh -b build/dl/bootloader.bin "$BASE_IMAGE"
 
@@ -72,13 +63,13 @@ jobs:
         env:
           PACKER_LOG: "1"
           PACKER_LOG_PATH: build/packer.log
-        run: packer build -color=false -var "base_image=$BASE_IMAGE" debian-riscv.pkr.hcl
+        run: make build
 
       - name: Verify image boots
         env:
           QEMU: ${{ env.QEMU_DIR }}/bin/qemu-system-riscv64
         # verify_d1.sh cd's into scripts/, so give it an absolute path
-        run: ./scripts/verify_d1.sh "$GITHUB_WORKSPACE/$IMAGE"
+        run: make test
 
       - name: Compress image
         run: |
@@ -102,5 +93,6 @@ jobs:
           path: |
             build/packer.log
             build/packer-serial.log
-            scripts/build/verify/serial.log
+            scripts/serial.log
+            sanity_check.log
           if-no-files-found: ignore
