@@ -14,7 +14,14 @@ packer {
 variable "base_image" {
   type    = string
   default = "base.img"
-  generated = true
+}
+
+# Checksum of base_image, by default from the base_image.sha256 written by
+# prepare-base.sh. The builder reads it already in packer validate, so
+# "none" lets the template be validated before the base image exists.
+variable "base_image_checksum" {
+  type    = string
+  default = ""
 }
 
 variable "kernel_url" {
@@ -44,7 +51,7 @@ source "qemu" "debian" {
   # Debian 13: RV64GC userspace, which the D1's C906 can run (Ubuntu 26.04
   # needs RVA23: B, V 1.0, ... and dies with SIGILL in ld.so)
   iso_url          = var.base_image
-  iso_checksum     = "file:${var.base_image}.sha256"
+  iso_checksum     = var.base_image_checksum != "" ? var.base_image_checksum : "file:${var.base_image}.sha256"
   disk_image       = true
   use_backing_file = false
   skip_resize_disk = true
