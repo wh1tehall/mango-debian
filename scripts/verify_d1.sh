@@ -10,7 +10,7 @@
 #   EXPECT_KERNEL  kernel release that must boot (default: taken from the
 #                  linux-image-<release>_*.deb in the current directory)
 #   EXPECT_MODEL   DT model the kernel must report (default Allwinner D1 Nezha)
-#   TIMEOUT        seconds to wait for the login prompt (default 3600)
+#   TIMEOUT        seconds to wait for the login prompt and SSH (default 3600)
 #   MEMORY         guest RAM in MiB (default 1024, as on the Nezha)
 set -uo pipefail
 
@@ -69,6 +69,10 @@ trap 'kill $QEMU_PID 2>/dev/null; wait $QEMU_PID 2>/dev/null' EXIT
 
 echo "Booting $IMAGE (serial log: $LOG, ssh: 127.0.0.1:$SSH_PORT)"
 
+# getty can print the login prompt while cloud-init is still writing to the
+# console, so the prompt need not end its line
+LOGIN='(^|[^[:space:]]+ )login: '
+
 # Fatal patterns end the wait early
 FATAL='Kernel panic|Unable to mount root|ALERT! .* does not exist|Illegal instruction|EFI LOAD FAILED|SCRIPT FAILED|Synchronous Exception'
 
@@ -77,7 +81,7 @@ result=timeout
 while [ $SECONDS -lt $deadline ]; do
     if ! kill -0 $QEMU_PID 2>/dev/null; then result=qemu-exited; break; fi
     if grep -aqE "$FATAL" "$LOG" 2>/dev/null; then result=fatal; break; fi
-    if grep -aqE '^[^ ]+ login: ?$|login: $' "$LOG" 2>/dev/null; then result=login; break; fi
+    if grep -aqE "$LOGIN" "$LOG" 2>/dev/null; then result=login; break; fi
     sleep 5
 done
 
@@ -104,10 +108,17 @@ check "GRUB loaded kernel $EXPECT_KERNEL"       "Loading Linux $KREL "
 check "Kernel $EXPECT_KERNEL booted"            "Linux version $KREL "
 check "Kernel DT model is '$EXPECT_MODEL'"      "Machine model: $EXPECT_MODEL"
 check "Root filesystem mounted"                 'EXT4-fs \(mmcblk0p1\): mounted'
-check "Reached login prompt"                    'login: ?$'
+check "Reached login prompt"                    "$LOGIN"
 
 if [ "$result" = login ]; then
-    banner=$(timeout 60 bash -c "exec 3<>/dev/tcp/127.0.0.1/$SSH_PORT; head -c 64 <&3" 2>/dev/null | head -1 | tr -d '\r')
+    # sshd starts only after cloud-init has generated the host keys, which can
+    # be well after the login prompt; keep probing until the deadline
+    banner=
+    while [ $SECONDS -lt $deadline ] && kill -0 $QEMU_PID 2>/dev/null; do
+        banner=$(timeout 60 bash -c "exec 3<>/dev/tcp/127.0.0.1/$SSH_PORT; head -c 64 <&3" 2>/dev/null | head -1 | tr -d '\r')
+        [[ "$banner" == SSH-2.0-* ]] && break
+        sleep 5
+    done
     if [[ "$banner" == SSH-2.0-* ]]; then
         printf '  PASS  SSH reachable over the emulated EMAC (%s)\n' "$banner"
     else
