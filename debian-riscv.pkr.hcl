@@ -14,6 +14,7 @@ packer {
 variable "base_image" {
   type    = string
   default = "base.img"
+  generated = true
 }
 
 variable "kernel_url" {
