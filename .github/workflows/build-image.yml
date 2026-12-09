@@ -45,9 +45,6 @@ jobs:
           "$QEMU_DIR/bin/qemu-system-riscv64" --version
           "$QEMU_DIR/bin/qemu-system-riscv64" -M help | grep -w allwinner-d1
 
-      - name: Prepare base image
-        run: ./scripts/prepare-base.sh -b build/dl/bootloader.bin "$BASE_IMAGE"
-
       - uses: hashicorp/setup-packer@v3
         with:
           version: ${{ env.PACKER_VERSION }}
