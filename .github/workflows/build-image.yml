@@ -93,3 +93,23 @@ jobs:
             scripts/serial.log
             sanity_check.log
           if-no-files-found: ignore
+
+      - name: Run LTP syscalls suite
+        env:
+          QEMU: ${{ env.QEMU_DIR }}/bin/qemu-system-riscv64
+        run: make ltp LTP_TESTSUITE=syscalls
+
+      - name: Run LTP cve suite
+        env:
+          QEMU: ${{ env.QEMU_DIR }}/bin/qemu-system-riscv64
+        run: make ltp LTP_TESTSUITE=cve
+
+      - name: Upload LTP test logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: results
+          path: |
+            results/ltp_results_cve/results.json
+            results/ltp_results_cve/results.json
+          if-no-files-found: ignore
