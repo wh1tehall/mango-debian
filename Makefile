@@ -16,6 +16,9 @@ BASE_IMAGE      := $(BUILD_DIR)/debian-13-d1-base.img
 OUTPUT_DIR      := output-debian-d1
 IMAGE           := $(OUTPUT_DIR)/debian-13-d1.img
 
+# Default ltp testsuite to run
+LTP_TESTSUITE	:= syscalls
+
 # Boot loader written at sector 256; downloaded from bootloader_ref.sh unless
 # given explicitly
 BOOTLOADER      ?= $(BUILD_DIR)/dl/bootloader.bin
@@ -26,6 +29,7 @@ CUSTOM_QEMU     ?= $(QEMU_DIR)/qemu-d1-packer
 QEMU            ?= $(QEMU_DIR)/bin/qemu-system-riscv64
 
 PACKER_VARS := -var "base_image=$(BASE_IMAGE)" -var "custom_qemu=$(CUSTOM_QEMU)"
+
 
 .PHONY: all build test check-env clean
 
@@ -74,11 +78,19 @@ check-env:
 test: check-env
 	QEMU="$(QEMU)" ./scripts/verify_d1.sh "$(abspath $(IMAGE))" | tee sanity_check.log
 
+# Run ltp test
+ltp: check-env
+	QEMU="$(QEMU)" ./scripts/run_ltp.sh -i "$(abspath $(IMAGE))" -o results/ltp_results_$(LTP_TESTSUITE) $(LTP_TESTSUITE) | tee ltp_$(LTP_TESTSUITE).log
+
 # Also prepare-base.sh's download/scratch dirs and verify_d1.sh's boot files
 # under scripts/
-clean:
+clean: clean_tests
 	rm -rf $(BUILD_DIR) $(OUTPUT_DIR) packer_cache
 	rm -f packer-serial.log linux-image-*.deb*
 	rm -rf scripts/build
 	rm -f scripts/serial.log scripts/overlay.qcow2
 	rm -f sanity_check.log
+
+clean_tests:
+	rm -rf ltp_results_cve
+	rm -rf ltp_results_syscalls
