@@ -68,6 +68,16 @@ jobs:
         # verify_d1.sh cd's into scripts/, so give it an absolute path
         run: make test
 
+      - name: Run LTP syscalls suite
+        env:
+          QEMU: ${{ env.QEMU_DIR }}/bin/qemu-system-riscv64
+        run: make ltp LTP_TESTSUITE=syscalls
+
+      - name: Run LTP cve suite
+        env:
+          QEMU: ${{ env.QEMU_DIR }}/bin/qemu-system-riscv64
+        run: make ltp LTP_TESTSUITE=cve
+
       - name: Compress image
         run: |
           zstd -T0 -10 --rm -o "$IMAGE.zst" "$IMAGE"
@@ -93,16 +103,6 @@ jobs:
             scripts/serial.log
             sanity_check.log
           if-no-files-found: ignore
-
-      - name: Run LTP syscalls suite
-        env:
-          QEMU: ${{ env.QEMU_DIR }}/bin/qemu-system-riscv64
-        run: make ltp LTP_TESTSUITE=syscalls
-
-      - name: Run LTP cve suite
-        env:
-          QEMU: ${{ env.QEMU_DIR }}/bin/qemu-system-riscv64
-        run: make ltp LTP_TESTSUITE=cve
 
       - name: Upload LTP test logs
         if: always()
