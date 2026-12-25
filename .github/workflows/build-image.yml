@@ -33,7 +33,10 @@ jobs:
           # the rest are the shared libraries the QEMU build links against
           sudo apt-get install -y --no-install-recommends \
             fdisk dosfstools mtools python3 wget curl zstd \
-            libfdt1 libslirp0 libpixman-1-0 libglib2.0-0t64 libzstd1
+            libfdt1 libslirp0 libpixman-1-0 libglib2.0-0t64 libzstd1 \
+            git ca-certificates xz-utils \
+            make gcc libc6-dev autoconf automake m4 pkgconf bison flex \
+            gcc-riscv64-linux-gnu libc6-dev-riscv64-cross linux-libc-dev-riscv64-cross
 
       - name: Install Allwinner D1 QEMU
         run: |
