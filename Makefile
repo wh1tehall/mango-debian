@@ -2,6 +2,8 @@
 #
 #   make build   base image (prepare-base.sh), then packer init + build
 #   make test    boot the built image on the QEMU allwinner-d1 machine
+#   make ltp-build   cross-compile the LTP package (no image or QEMU needed)
+#   make ltp     run an LTP suite on the built image, LTP_TESTSUITE=syscalls
 #   make clean   remove everything build and test produced
 #
 # Override any variable on the command line, e.g.
@@ -19,6 +21,12 @@ IMAGE           := $(OUTPUT_DIR)/debian-13-d1.img
 # Default ltp testsuite to run
 LTP_TESTSUITE	:= syscalls
 
+# LTP release to build, from ltp_ref.sh unless given explicitly, and the
+# package run_ltp.sh -b makes of it. Set LTP_PACKAGE to use a prebuilt one.
+LTP_VERSION     ?= $(shell . ./ltp_ref.sh && echo "$$LTP_VERSION")
+LTP_BUILT       := scripts/build/ltp/ltp-$(LTP_VERSION)-riscv64.tar.gz
+LTP_PACKAGE     ?= $(LTP_BUILT)
+
 # Boot loader written at sector 256; downloaded from bootloader_ref.sh unless
 # given explicitly
 BOOTLOADER      ?= $(BUILD_DIR)/dl/bootloader.bin
@@ -31,7 +39,7 @@ QEMU            ?= $(QEMU_DIR)/bin/qemu-system-riscv64
 PACKER_VARS := -var "base_image=$(BASE_IMAGE)" -var "custom_qemu=$(CUSTOM_QEMU)"
 
 
-.PHONY: all build test check-env clean
+.PHONY: all build test ltp ltp-build check-env clean clean_tests
 
 all: build test
 
@@ -78,9 +86,16 @@ check-env:
 test: check-env
 	QEMU="$(QEMU)" ./scripts/verify_d1.sh "$(abspath $(IMAGE))" | tee sanity_check.log
 
+# Cross-compile LTP on the host; the version is in the file name, so a new
+# LTP_VERSION gets a new package
+ltp-build: $(LTP_PACKAGE)
+
+$(LTP_BUILT):
+	LTP_VERSION="$(LTP_VERSION)" ./scripts/run_ltp.sh -b
+
 # Run ltp test
-ltp: check-env
-	QEMU="$(QEMU)" ./scripts/run_ltp.sh -i "$(abspath $(IMAGE))" -o results/ltp_results_$(LTP_TESTSUITE) $(LTP_TESTSUITE) | tee ltp_$(LTP_TESTSUITE).log
+ltp: check-env $(LTP_PACKAGE)
+	QEMU="$(QEMU)" LTP_PACKAGE="$(abspath $(LTP_PACKAGE))" ./scripts/run_ltp.sh -i "$(abspath $(IMAGE))" -o results/ltp_results_$(LTP_TESTSUITE) $(LTP_TESTSUITE) | tee ltp_$(LTP_TESTSUITE).log
 
 # Also prepare-base.sh's download/scratch dirs and verify_d1.sh's boot files
 # under scripts/
