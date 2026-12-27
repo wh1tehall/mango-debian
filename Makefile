@@ -82,9 +82,10 @@ check-env:
 	fi; \
 	[ $$ok = 1 ] || { echo "environment not ready for 'make test'" >&2; exit 1; }
 
-# verify_d1.sh cd's into scripts/, so give it an absolute image path
+# verify_d1.sh cd's into scripts/, so give it an absolute image path; pipefail
+# so that tee does not hide a failed verification
 test: check-env
-	QEMU="$(QEMU)" ./scripts/verify_d1.sh "$(abspath $(IMAGE))" | tee sanity_check.log
+	set -o pipefail; QEMU="$(QEMU)" ./scripts/verify_d1.sh "$(abspath $(IMAGE))" | tee sanity_check.log
 
 # Cross-compile LTP on the host; the version is in the file name, so a new
 # LTP_VERSION gets a new package
