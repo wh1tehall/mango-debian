@@ -34,9 +34,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             fdisk dosfstools mtools python3 wget curl zstd \
             libfdt1 libslirp0 libpixman-1-0 libglib2.0-0t64 libzstd1 \
-            git ca-certificates xz-utils \
-            make gcc libc6-dev autoconf automake m4 pkgconf bison flex \
-            gcc-riscv64-linux-gnu libc6-dev-riscv64-cross linux-libc-dev-riscv64-cross
+            ca-certificates xz-utils make
 
       - name: Install Allwinner D1 QEMU
         run: |
@@ -59,10 +57,6 @@ jobs:
           packer init debian-riscv.pkr.hcl
           packer validate -var "base_image=$BASE_IMAGE" -var "base_image_checksum=none" debian-riscv.pkr.hcl
 
-      # Before the hours-long emulated steps, so a broken LTP build fails early
-      - name: Build LTP
-        run: make ltp-build
-
       - name: Packer build
         env:
           PACKER_LOG: "1"
@@ -74,16 +68,6 @@ jobs:
           QEMU: ${{ env.QEMU_DIR }}/bin/qemu-system-riscv64
         # verify_d1.sh cd's into scripts/, so give it an absolute path
         run: make test
-
-      - name: Run LTP syscalls suite
-        env:
-          QEMU: ${{ env.QEMU_DIR }}/bin/qemu-system-riscv64
-        run: make ltp LTP_TESTSUITE=syscalls
-
-      - name: Run LTP cve suite
-        env:
-          QEMU: ${{ env.QEMU_DIR }}/bin/qemu-system-riscv64
-        run: make ltp LTP_TESTSUITE=cve
 
       - name: Compress image
         run: |
@@ -109,15 +93,81 @@ jobs:
             build/packer-serial.log
             scripts/serial.log
             sanity_check.log
-            scripts/build/ltp/build.log
           if-no-files-found: ignore
 
-      - name: Upload LTP test logs
+  ltp:
+    needs: build
+    runs-on: ubuntu-24.04
+    # Emulated as well, and the suites are long
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install host tools
+        run: |
+          sudo apt-get update
+          # fdisk, dosfstools, mtools, e2fsprogs, openssh-client: seed, results
+          # disk and guest access in run_ltp.sh; then the shared libraries the
+          # QEMU build links against, and the toolchain LTP is built with
+          sudo apt-get install -y --no-install-recommends \
+            fdisk dosfstools mtools e2fsprogs openssh-client python3 curl zstd \
+            libfdt1 libslirp0 libpixman-1-0 libglib2.0-0t64 libzstd1 \
+            ca-certificates xz-utils \
+            make gcc libc6-dev autoconf automake m4 pkgconf bison flex \
+            gcc-riscv64-linux-gnu libc6-dev-riscv64-cross linux-libc-dev-riscv64-cross
+
+      - name: Build LTP
+        run: make ltp-build
+
+      - name: Install Allwinner D1 QEMU
+        run: |
+          sudo mkdir -p "$QEMU_DIR"
+          curl -sSfL "$QEMU_URL" | sudo tar -xz -C "$QEMU_DIR" --strip-components=1
+          echo "$QEMU_DIR/bin" >> "$GITHUB_PATH"
+          "$QEMU_DIR/bin/qemu-system-riscv64" -M help | grep -w allwinner-d1
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: debian-13-d1-image
+          path: output-debian-d1
+
+      - name: Decompress image
+        run: |
+          (cd "$(dirname "$IMAGE")" && sha256sum -c "$(basename "$IMAGE").zst.sha256")
+          zstd -d --rm -o "$IMAGE" "$IMAGE.zst"
+
+      # EXPECT_KERNEL: make's check-env wants it (or the kernel .deb, which only
+      # the build job has), but only verify_d1.sh uses its value
+      - name: Run LTP syscalls suite
+        env:
+          QEMU: ${{ env.QEMU_DIR }}/bin/qemu-system-riscv64
+          EXPECT_KERNEL: unused
+        run: make ltp LTP_TESTSUITE=syscalls
+
+      - name: Run LTP cve suite
+        env:
+          QEMU: ${{ env.QEMU_DIR }}/bin/qemu-system-riscv64
+          EXPECT_KERNEL: unused
+        run: make ltp LTP_TESTSUITE=cve
+
+      - name: Upload LTP results
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: results
           path: |
+            results/ltp_results_syscalls/results.json
             results/ltp_results_cve/results.json
-            results/ltp_results_cve/results.json
+          if-no-files-found: ignore
+
+      - name: Upload LTP logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ltp-logs
+          path: |
+            scripts/build/ltp/build.log
+            ltp_*.log
+            results/*/kirk.log
+            results/*/serial.log
           if-no-files-found: ignore
