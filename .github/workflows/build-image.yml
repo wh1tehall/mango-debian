@@ -66,6 +66,7 @@ jobs:
       - name: Verify image boots
         env:
           QEMU: ${{ env.QEMU_DIR }}/bin/qemu-system-riscv64
+          TIMEOUT: "900"
         # verify_d1.sh cd's into scripts/, so give it an absolute path
         run: make test
 
