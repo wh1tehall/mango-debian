@@ -291,7 +291,7 @@ if [ -n "$SHARD" ]; then
 fi
 
 # Workaround for clock_settime03 test hangs. It seems timesyncd interrupts test's behaviour leading to a timeout.
-guest "timedatectl timesync-status; sudo journalctl -u systemd-timesyncd --no-pager | tail -20"
+guest "sudo systemctl stop systemd-timesyncd"
 
 # kirk needs python3 (the cloud image has it, for cloud-init). Detached, so
 # it survives the SSH session; exit_code marks the end of the run.
