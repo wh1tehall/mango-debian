@@ -290,6 +290,9 @@ if [ -n "$SHARD" ]; then
     done
 fi
 
+# Workaround for clock_settime03 test hangs. It seems timesyncd interrupts test's behaviour leading to a timeout.
+guest "timedatectl timesync-status; sudo journalctl -u systemd-timesyncd --no-pager | tail -20"
+
 # kirk needs python3 (the cloud image has it, for cloud-init). Detached, so
 # it survives the SSH session; exit_code marks the end of the run.
 echo "Running LTP suites: ${SUITES[*]}${SHARD:+, shard $SHARD} (per suite ${SUITE_TIMEOUT}, per test ${EXEC_TIMEOUT})"
