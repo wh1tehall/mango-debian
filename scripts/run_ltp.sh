@@ -316,7 +316,7 @@ echo "LTP run result: $result after ${SECONDS}s"
 # --- Results (partial ones too, if the guest is still reachable); the disk
 # goes once they are out, else stays for mounting on the host
 if [ "$result" != qemu-exited ] && [ "$result" != kernel-panic ]; then
-    if guest "sudo tar -czf - -C $GUEST_DIR --exclude=./lost+found ." | tar -xzf - -C "$RESULTS"; then
+    if guest "sudo tar -czf - -C $GUEST_DIR --exclude=./lost+found --exclude=./opt ." | tar -xzf - -C "$RESULTS"; then
         KEEP_DISK=0
     else
         echo "Copying results from the guest failed" >&2
