@@ -96,11 +96,53 @@ jobs:
             sanity_check.log
           if-no-files-found: ignore
 
-  ltp:
-    needs: build
+  # Once for all the ltp shards; needs neither the image nor QEMU
+  ltp-build:
     runs-on: ubuntu-24.04
-    # Emulated as well, and the suites are long
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install cross toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            curl ca-certificates xz-utils \
+            make gcc libc6-dev autoconf automake m4 pkgconf bison flex \
+            gcc-riscv64-linux-gnu libc6-dev-riscv64-cross linux-libc-dev-riscv64-cross
+
+      - name: Build LTP
+        run: make ltp-build
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ltp-package
+          path: scripts/build/ltp/ltp-*-riscv64.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+      - name: Upload LTP build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ltp-build-log
+          path: scripts/build/ltp/build.log
+          if-no-files-found: ignore
+
+  ltp:
+    name: ltp (${{ matrix.shard }}/${{ strategy.job-total }})
+    needs: [build, ltp-build]
+    runs-on: ubuntu-24.04
+    # Emulated as well, and the suites are long: each shard runs its part of
+    # every suite
     timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    env:
+      LTP_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
     steps:
       - uses: actions/checkout@v4
 
@@ -109,16 +151,17 @@ jobs:
           sudo apt-get update
           # fdisk, dosfstools, mtools, e2fsprogs, openssh-client: seed, results
           # disk and guest access in run_ltp.sh; then the shared libraries the
-          # QEMU build links against, and the toolchain LTP is built with
+          # QEMU build links against
           sudo apt-get install -y --no-install-recommends \
             fdisk dosfstools mtools e2fsprogs openssh-client python3 curl zstd \
             libfdt1 libslirp0 libpixman-1-0 libglib2.0-0t64 libzstd1 \
-            ca-certificates xz-utils \
-            make gcc libc6-dev autoconf automake m4 pkgconf bison flex \
-            gcc-riscv64-linux-gnu libc6-dev-riscv64-cross linux-libc-dev-riscv64-cross
+            ca-certificates xz-utils make
 
-      - name: Build LTP
-        run: make ltp-build
+      # Where make ltp looks for it, so it is not built again
+      - uses: actions/download-artifact@v4
+        with:
+          name: ltp-package
+          path: scripts/build/ltp
 
       - name: Install Allwinner D1 QEMU
         run: |
@@ -155,7 +198,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: results
+          name: results-${{ matrix.shard }}
           path: |
             results/ltp_results_syscalls/results.json
             results/ltp_results_cve/results.json
@@ -165,9 +208,8 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ltp-logs
+          name: ltp-logs-${{ matrix.shard }}
           path: |
-            scripts/build/ltp/build.log
             ltp_*.log
             results/*/kirk.log
             results/*/serial.log
