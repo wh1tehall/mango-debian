@@ -13,16 +13,16 @@
 # ext4 disk image on the guest's USB host port, deleted once the results are
 # copied back, kept (and mountable on the host) if that fails.
 #
-# usage: run_ltp.sh [-i IMAGE] [-o DIR] SUITE...
+# usage: run_ltp.sh [-i IMAGE] [-o DIR] [-s N/TOTAL] SUITE...
 #        run_ltp.sh -b
 #        run_ltp.sh -h|--help
 set -uo pipefail
 
-usage() { echo "usage: $0 [-i IMAGE] [-o DIR] SUITE...  (or -b, -h)" >&2; exit 2; }
+usage() { echo "usage: $0 [-i IMAGE] [-o DIR] [-s N/TOTAL] SUITE...  (or -b, -h)" >&2; exit 2; }
 
 help() {
     cat <<EOF
-usage: $0 [-i IMAGE] [-o DIR] SUITE...
+usage: $0 [-i IMAGE] [-o DIR] [-s N/TOTAL] SUITE...
        $0 -b
        $0 -h|--help
 
@@ -32,6 +32,9 @@ files, e.g. syscalls, math, fs, mm) with kirk and copy the results to DIR.
 options:
   -i IMAGE  raw SD card image (default: output-debian-d1/debian-13-d1.img)
   -o DIR    results directory on the host (default: ltp-results/<suites>-<time>)
+  -s N/TOTAL
+            run only shard N (1..TOTAL) of each suite: every TOTAL-th test,
+            starting with the N-th
   -b        only build (or reuse) the LTP package, do not boot
   -h        show this help and exit
 
@@ -62,11 +65,13 @@ done
 
 IMAGE=output-debian-d1/debian-13-d1.img
 RESULTS=
+SHARD=
 BUILD_ONLY=0
-while getopts i:o:bh opt; do
+while getopts i:o:s:bh opt; do
     case $opt in
     i) IMAGE=$OPTARG ;;
     o) RESULTS=$OPTARG ;;
+    s) SHARD=$OPTARG ;;
     b) BUILD_ONLY=1 ;;
     h) help ;;
     *) usage ;;
@@ -78,6 +83,14 @@ SUITES=("$@")
 for suite in "${SUITES[@]}"; do
     [[ $suite =~ ^[A-Za-z0-9_.+-]+$ ]] || { echo "bad suite name: $suite" >&2; exit 2; }
 done
+
+if [ -n "$SHARD" ]; then
+    [[ $SHARD =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] &&
+        [ "${BASH_REMATCH[1]}" -le "${BASH_REMATCH[2]}" ] ||
+        { echo "bad shard: $SHARD (want N/TOTAL, 1 <= N <= TOTAL)" >&2; exit 2; }
+    SHARD_N=${BASH_REMATCH[1]}
+    SHARD_TOTAL=${BASH_REMATCH[2]}
+fi
 
 # Paths given relative to the caller's directory
 IMAGE=$(realpath -m -- "$IMAGE")
@@ -176,6 +189,22 @@ for p in json.load(sys.stdin)["partitiontable"]["partitions"]:
 
 rm -rf "$WORK"
 mkdir -p "$WORK" "$RESULTS"
+
+# This shard's part of each runtest file, replacing the full one in the guest.
+# Round-robin, as neighbouring tests (variants of one syscall) take similar time
+if [ -n "$SHARD" ]; then
+    mkdir "$WORK/runtest"
+    for suite in "${SUITES[@]}"; do
+        tar -xzOf "$LTP_PACKAGE" --wildcards "*opt/ltp/runtest/$suite" |
+            awk -v n="$SHARD_N" -v total="$SHARD_TOTAL" \
+                '!/^[[:space:]]*(#|$)/ && i++ % total == n - 1' > "$WORK/runtest/$suite" ||
+            { echo "cannot shard suite $suite" >&2; exit 2; }
+        [ -s "$WORK/runtest/$suite" ] ||
+            { echo "shard $SHARD of suite $suite has no tests" >&2; exit 2; }
+        echo "Shard $SHARD of $suite: $(wc -l < "$WORK/runtest/$suite") tests"
+    done
+fi
+
 ssh-keygen -q -t ed25519 -N '' -C ltp-run -f "$KEY"
 cat > "$WORK/meta-data" <<EOF
 instance-id: ltp-$(date +%s)
@@ -254,10 +283,16 @@ guest "for i in \$(seq 60); do [ -e /dev/disk/by-label/ltp-results ] && break; s
 echo "Copying LTP into the guest"
 guest "sudo tar -xzf - -C /$GUEST_DIR" < "$LTP_PACKAGE" || die "Copying LTP failed"
 guest "sudo ln -s /$GUEST_DIR/opt/ltp /opt/ltp"
+if [ -n "$SHARD" ]; then
+    for suite in "${SUITES[@]}"; do
+        guest "sudo tee /opt/ltp/runtest/$suite >/dev/null" < "$WORK/runtest/$suite" ||
+            die "Copying the $suite shard failed"
+    done
+fi
 
 # kirk needs python3 (the cloud image has it, for cloud-init). Detached, so
 # it survives the SSH session; exit_code marks the end of the run.
-echo "Running LTP suites: ${SUITES[*]} (per suite ${SUITE_TIMEOUT}, per test ${EXEC_TIMEOUT})"
+echo "Running LTP suites: ${SUITES[*]}${SHARD:+, shard $SHARD} (per suite ${SUITE_TIMEOUT}, per test ${EXEC_TIMEOUT})"
 guest "sudo mkdir -p $GUEST_DIR/kirk &&
        sudo setsid sh -c 'cd /opt/ltp && LTPROOT=/opt/ltp ./kirk --no-colors \
            --tmp-dir $GUEST_DIR/kirk --json-report $GUEST_DIR/results.json \

@@ -4,6 +4,7 @@
 #   make test    boot the built image on the QEMU allwinner-d1 machine
 #   make ltp-build   cross-compile the LTP package (no image or QEMU needed)
 #   make ltp     run an LTP suite on the built image, LTP_TESTSUITE=syscalls
+#                (LTP_SHARD=3/10: only the third of ten parts of it)
 #   make clean   remove everything build and test produced
 #
 # Override any variable on the command line, e.g.
@@ -20,6 +21,9 @@ IMAGE           := $(OUTPUT_DIR)/debian-13-d1.img
 
 # Default ltp testsuite to run
 LTP_TESTSUITE	:= syscalls
+
+# Part of the suite to run, as N/TOTAL; empty for all of it
+LTP_SHARD       ?=
 
 # LTP release to build, from ltp_ref.sh unless given explicitly, and the
 # package run_ltp.sh -b makes of it. Set LTP_PACKAGE to use a prebuilt one.
@@ -96,7 +100,7 @@ $(LTP_BUILT):
 
 # Run ltp test
 ltp: check-env $(LTP_PACKAGE)
-	QEMU="$(QEMU)" LTP_PACKAGE="$(abspath $(LTP_PACKAGE))" ./scripts/run_ltp.sh -i "$(abspath $(IMAGE))" -o results/ltp_results_$(LTP_TESTSUITE) $(LTP_TESTSUITE) | tee ltp_$(LTP_TESTSUITE).log
+	QEMU="$(QEMU)" LTP_PACKAGE="$(abspath $(LTP_PACKAGE))" ./scripts/run_ltp.sh -i "$(abspath $(IMAGE))" -o results/ltp_results_$(LTP_TESTSUITE) $(if $(LTP_SHARD),-s $(LTP_SHARD)) $(LTP_TESTSUITE) | tee ltp_$(LTP_TESTSUITE).log
 
 # Also prepare-base.sh's download/scratch dirs and verify_d1.sh's boot files
 # under scripts/
