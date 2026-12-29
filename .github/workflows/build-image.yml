@@ -33,7 +33,8 @@ jobs:
           # the rest are the shared libraries the QEMU build links against
           sudo apt-get install -y --no-install-recommends \
             fdisk dosfstools mtools python3 wget curl zstd \
-            libfdt1 libslirp0 libpixman-1-0 libglib2.0-0t64 libzstd1
+            libfdt1 libslirp0 libpixman-1-0 libglib2.0-0t64 libzstd1 \
+            ca-certificates xz-utils make
 
       - name: Install Allwinner D1 QEMU
         run: |
@@ -65,6 +66,7 @@ jobs:
       - name: Verify image boots
         env:
           QEMU: ${{ env.QEMU_DIR }}/bin/qemu-system-riscv64
+          TIMEOUT: "900"
         # verify_d1.sh cd's into scripts/, so give it an absolute path
         run: make test
 
@@ -93,3 +95,172 @@ jobs:
             scripts/serial.log
             sanity_check.log
           if-no-files-found: ignore
+
+  # Once for all the ltp shards; needs neither the image nor QEMU
+  ltp-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install cross toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            curl ca-certificates xz-utils \
+            make gcc libc6-dev autoconf automake m4 pkgconf bison flex \
+            gcc-riscv64-linux-gnu libc6-dev-riscv64-cross linux-libc-dev-riscv64-cross
+
+      - name: Build LTP
+        run: make ltp-build
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ltp-package
+          path: scripts/build/ltp/ltp-*-riscv64.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          # Large, and deleted by ltp-results unless a shard failed
+          retention-days: 1
+
+      - name: Upload LTP build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ltp-build-log
+          path: scripts/build/ltp/build.log
+          if-no-files-found: ignore
+
+  ltp:
+    name: ltp (${{ matrix.shard }}/${{ strategy.job-total }})
+    needs: [build, ltp-build]
+    runs-on: ubuntu-24.04
+    # Emulated as well, and the suites are long: each shard runs its part of
+    # every suite
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    env:
+      LTP_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install host tools
+        run: |
+          sudo apt-get update
+          # fdisk, dosfstools, mtools, e2fsprogs, openssh-client: seed, results
+          # disk and guest access in run_ltp.sh; then the shared libraries the
+          # QEMU build links against
+          sudo apt-get install -y --no-install-recommends \
+            fdisk dosfstools mtools e2fsprogs openssh-client python3 curl zstd \
+            libfdt1 libslirp0 libpixman-1-0 libglib2.0-0t64 libzstd1 \
+            ca-certificates xz-utils make
+
+      # Where make ltp looks for it, so it is not built again
+      - uses: actions/download-artifact@v4
+        with:
+          name: ltp-package
+          path: scripts/build/ltp
+
+      - name: Install Allwinner D1 QEMU
+        run: |
+          sudo mkdir -p "$QEMU_DIR"
+          curl -sSfL "$QEMU_URL" | sudo tar -xz -C "$QEMU_DIR" --strip-components=1
+          echo "$QEMU_DIR/bin" >> "$GITHUB_PATH"
+          "$QEMU_DIR/bin/qemu-system-riscv64" -M help | grep -w allwinner-d1
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: debian-13-d1-image
+          path: output-debian-d1
+
+      - name: Decompress image
+        run: |
+          (cd "$(dirname "$IMAGE")" && sha256sum -c "$(basename "$IMAGE").zst.sha256")
+          zstd -d --rm -o "$IMAGE" "$IMAGE.zst"
+
+      # EXPECT_KERNEL: make's check-env wants it (or the kernel .deb, which only
+      # the build job has), but only verify_d1.sh uses its value
+      - name: Run LTP syscalls suite
+        env:
+          QEMU: ${{ env.QEMU_DIR }}/bin/qemu-system-riscv64
+          EXPECT_KERNEL: unused
+        run: make ltp LTP_TESTSUITE=syscalls
+
+      - name: Run LTP cve suite
+        env:
+          QEMU: ${{ env.QEMU_DIR }}/bin/qemu-system-riscv64
+          EXPECT_KERNEL: unused
+        run: make ltp LTP_TESTSUITE=cve
+
+      - name: Upload LTP results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: results-${{ matrix.shard }}
+          path: |
+            results/ltp_results_syscalls/results.json
+            results/ltp_results_cve/results.json
+          if-no-files-found: ignore
+
+      - name: Upload LTP logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ltp-logs-${{ matrix.shard }}
+          path: |
+            ltp_*.log
+            results/*/kirk.log
+            results/*/serial.log
+          if-no-files-found: ignore
+
+  # One archive of all the shards' results and logs, failed shards included
+  ltp-results:
+    needs: ltp
+    if: ${{ !cancelled() && needs.ltp.result != 'skipped' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      actions: write  # to delete the intermediate artifacts
+    steps:
+      # When failed shards are re-run, the others' artifacts are already gone:
+      # start from the previous archive
+      - uses: actions/download-artifact@v4
+        if: github.run_attempt > 1
+        continue-on-error: true
+        with:
+          name: ltp-results
+          path: ltp-results
+
+      # Each artifact goes to a directory of its own name
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: "{results,ltp-logs}-*"
+          path: ltp-results
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ltp-results
+          path: ltp-results
+          if-no-files-found: error
+          # Replaces the previous archive when failed shards are re-run
+          overwrite: true
+
+      # Only reached once the archive is uploaded. The token is read-only on
+      # pull requests from forks; the artifacts are then left to expire
+      - name: Delete intermediate artifacts
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # The LTP package is kept if a shard failed: re-running it needs it
+          DELETE: ${{ needs.ltp.result == 'success' && '^((results|ltp-logs)-[0-9]+|ltp-package)$' || '^(results|ltp-logs)-[0-9]+$' }}
+        run: |
+          artifacts=repos/$GITHUB_REPOSITORY/actions/artifacts
+          # List them all before deleting any, which would shift the pages
+          ids=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" \
+            --jq '.artifacts[] | select(.name | test(env.DELETE)) | .id')
+          for id in $ids; do
+            gh api -X DELETE "$artifacts/$id"
+          done

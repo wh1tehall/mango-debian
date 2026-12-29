@@ -112,17 +112,20 @@ check "Reached login prompt"                    "$LOGIN"
 
 if [ "$result" = login ]; then
     # sshd starts only after cloud-init has generated the host keys, which can
-    # be well after the login prompt; keep probing until the deadline
+    # be well after the login prompt; keep probing until the deadline.
+    # Read just the banner line: sshd then waits for the client with the
+    # connection open, so reading a fixed size would block, and GNU head
+    # loses the short banner when timeout kills it.
     banner=
     while [ $SECONDS -lt $deadline ] && kill -0 $QEMU_PID 2>/dev/null; do
-        banner=$(timeout 60 bash -c "exec 3<>/dev/tcp/127.0.0.1/$SSH_PORT; head -c 64 <&3" 2>/dev/null | head -1 | tr -d '\r')
+        banner=$(timeout 60 bash -c "exec 3<>/dev/tcp/127.0.0.1/$SSH_PORT; IFS= read -r line <&3; printf '%s' \"\$line\"" 2>/dev/null | tr -d '\r')
         [[ "$banner" == SSH-2.0-* ]] && break
         sleep 5
     done
     if [[ "$banner" == SSH-2.0-* ]]; then
         printf '  PASS  SSH reachable over the emulated EMAC (%s)\n' "$banner"
     else
-        printf '  FAIL  SSH not reachable over the emulated EMAC\n'; failed=1
+        printf '  FAIL  SSH not reachable over the emulated EMAC (gave up after %ss, last reply: "%s")\n' "$SECONDS" "$banner"; failed=1
     fi
 fi
 
