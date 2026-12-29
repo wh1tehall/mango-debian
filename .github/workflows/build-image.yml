@@ -120,7 +120,8 @@ jobs:
           path: scripts/build/ltp/ltp-*-riscv64.tar.gz
           if-no-files-found: error
           compression-level: 0
-          retention-days: 14
+          # Large, and deleted by ltp-results unless a shard failed
+          retention-days: 1
 
       - name: Upload LTP build log
         if: always()
@@ -222,7 +223,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
-      actions: write  # to delete the shards' artifacts
+      actions: write  # to delete the intermediate artifacts
     steps:
       # When failed shards are re-run, the others' artifacts are already gone:
       # start from the previous archive
@@ -249,15 +250,17 @@ jobs:
 
       # Only reached once the archive is uploaded. The token is read-only on
       # pull requests from forks; the artifacts are then left to expire
-      - name: Delete the shards' artifacts
+      - name: Delete intermediate artifacts
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
+          # The LTP package is kept if a shard failed: re-running it needs it
+          DELETE: ${{ needs.ltp.result == 'success' && '^((results|ltp-logs)-[0-9]+|ltp-package)$' || '^(results|ltp-logs)-[0-9]+$' }}
         run: |
           artifacts=repos/$GITHUB_REPOSITORY/actions/artifacts
           # List them all before deleting any, which would shift the pages
           ids=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" \
-            --jq '.artifacts[] | select(.name | test("^(results|ltp-logs)-[0-9]+$")) | .id')
+            --jq '.artifacts[] | select(.name | test(env.DELETE)) | .id')
           for id in $ids; do
             gh api -X DELETE "$artifacts/$id"
           done
