@@ -221,7 +221,18 @@ jobs:
     if: ${{ !cancelled() && needs.ltp.result != 'skipped' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    permissions:
+      actions: write  # to delete the shards' artifacts
     steps:
+      # When failed shards are re-run, the others' artifacts are already gone:
+      # start from the previous archive
+      - uses: actions/download-artifact@v4
+        if: github.run_attempt > 1
+        continue-on-error: true
+        with:
+          name: ltp-results
+          path: ltp-results
+
       # Each artifact goes to a directory of its own name
       - uses: actions/download-artifact@v4
         with:
@@ -235,3 +246,18 @@ jobs:
           if-no-files-found: error
           # Replaces the previous archive when failed shards are re-run
           overwrite: true
+
+      # Only reached once the archive is uploaded. The token is read-only on
+      # pull requests from forks; the artifacts are then left to expire
+      - name: Delete the shards' artifacts
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          artifacts=repos/$GITHUB_REPOSITORY/actions/artifacts
+          # List them all before deleting any, which would shift the pages
+          ids=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" \
+            --jq '.artifacts[] | select(.name | test("^(results|ltp-logs)-[0-9]+$")) | .id')
+          for id in $ids; do
+            gh api -X DELETE "$artifacts/$id"
+          done
