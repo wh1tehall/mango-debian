@@ -5,6 +5,7 @@
 #   make ltp-build   cross-compile the LTP package (no image or QEMU needed)
 #   make ltp     run an LTP suite on the built image, LTP_TESTSUITE=syscalls
 #                (LTP_SHARD=3/10: only the third of ten parts of it)
+#   make syft    write an SBOM (SPDX JSON) of the built image, next to it
 #   make clean   remove everything build and test produced
 #
 # Override any variable on the command line, e.g.
@@ -40,10 +41,14 @@ QEMU_DIR        ?= /opt/qemu
 CUSTOM_QEMU     ?= $(QEMU_DIR)/qemu-d1-packer
 QEMU            ?= $(QEMU_DIR)/bin/qemu-system-riscv64
 
+# SBOM generator, https://github.com/anchore/syft, and the SBOM it writes
+SYFT            ?= syft
+SBOM            := $(IMAGE:.img=.spdx.json)
+
 PACKER_VARS := -var "base_image=$(BASE_IMAGE)" -var "custom_qemu=$(CUSTOM_QEMU)"
 
 
-.PHONY: all build test ltp ltp-build check-env clean clean_tests
+.PHONY: all build test ltp ltp-build syft check-env clean clean_tests
 
 all: build test
 
@@ -101,6 +106,11 @@ $(LTP_BUILT):
 # Run ltp test
 ltp: check-env $(LTP_PACKAGE)
 	QEMU="$(QEMU)" LTP_PACKAGE="$(abspath $(LTP_PACKAGE))" ./scripts/run_ltp.sh -i "$(abspath $(IMAGE))" -o results/ltp_results_$(LTP_TESTSUITE) $(if $(LTP_SHARD),-s $(LTP_SHARD)) $(LTP_TESTSUITE) | tee ltp_$(LTP_TESTSUITE).log
+
+# SBOM of the built image; like test, it does not build a missing one
+syft:
+	@[ -f "$(IMAGE)" ] || { echo "no image at $(IMAGE); run 'make build' first" >&2; exit 1; }
+	SYFT="$(SYFT)" ./scripts/make_sbom.sh "$(IMAGE)" "$(SBOM)"
 
 # Also prepare-base.sh's download/scratch dirs and verify_d1.sh's boot files
 # under scripts/
